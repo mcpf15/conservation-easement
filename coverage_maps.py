@@ -372,6 +372,20 @@ font-size:12px;white-space:pre-wrap}} .s{{color:#57606a}}</style></head><body>
 </body></html>"""
     out.write_text(html, encoding="utf-8")
 
+    # Static copies for papers and slides. Needs kaleido (pip install
+    # "kaleido==0.2.1", the release that works with plotly 5); skipped without it.
+    try:
+        import kaleido  # noqa: F401
+    except ImportError:
+        print("kaleido not installed -- PNGs skipped")
+        return
+    for fig, name in ((fa, "county_coverage_map_a_code.png"),
+                      (fb, "county_coverage_map_b_completeness.png")):
+        fig.update_layout(width=1400, height=820, legend=dict(font=dict(size=15)),
+                          title=dict(font=dict(size=22)))
+        fig.write_image(out.parent / name, scale=2)
+        print(f"  wrote {out.parent / name}")
+
 
 def main() -> int:
     df = build()
