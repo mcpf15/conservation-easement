@@ -3,6 +3,6 @@ This will be a public site for tracking progress in scraping for the conservatio
 
 ## Collection coverage
 
-![Counties with collector code](county_coverage_map_a_code.png)
+![Counties with collector code](county_coverage_map_a_code.ng)
 
 ![Share of each county's easement index walked](county_coverage_map_b_completeness.png)
