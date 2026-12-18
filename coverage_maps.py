@@ -62,6 +62,9 @@ PLATFORM_LABEL = {
     "countyfusion": "CountyFusion (GovOS)",
     "landex": "LANDEX Webstore (PA)",
     "ava": "Fidlar AVA",
+    "idocmarket": "iDocMarket",
+    "cott": "Cott eSearch",
+    "nebraska": "Nebraska Deeds Online",
     "custom": "One-off script",
 }
 
@@ -79,7 +82,8 @@ def _read(name: str) -> list[dict]:
 def listed_entries() -> list[tuple[str, str, str, bool, str]]:
     """(platform, ST, county-ish name, configured, note) for every list row."""
     out = []
-    for platform in ("tyler", "eagleweb", "countyfusion", "landex"):
+    for platform in ("tyler", "eagleweb", "countyfusion", "landex",
+                     "idocmarket", "cott", "nebraska"):
         for r in _read(f"{platform}_list.csv"):
             note = r.get("Notes", "")
             configured = bool(r.get("Document Type"))
@@ -158,6 +162,10 @@ def landex_shares() -> dict[str, tuple[float, str]]:
     return out
 
 
+# Collectors that halve a window on overflow, so a big index is not a cap.
+UNCAPPED = {"idocmarket", "cott", "nebraska"}
+
+
 def span_share(index: pd.DataFrame) -> tuple[float, str, bool]:
     if index.empty or "recorded_date" not in index:
         return 0.0, "no index rows", False
@@ -229,6 +237,9 @@ def build() -> pd.DataFrame:
             else:
                 share, why, cap = span_share(index)
                 m = "span"
+                if e.get("platforms") and set(e["platforms"]) & UNCAPPED:
+                    cap = False   # these walkers split windows; no row cap
+                    why = re.sub(r"^index stops at [\d,]+ rows \(cap\); ", "", why)
             if best is None or share > best:
                 best, method, capped, note = share, m, cap, why
         if not e["dirs"]:
@@ -259,6 +270,9 @@ CATEGORY_COLORS = {
     "EagleWeb": "#c2468a",
     "LANDEX Webstore (PA)": "#2f9e6e",
     "Fidlar AVA": "#d4a72c",
+    "iDocMarket": "#8c564b",
+    "Cott eSearch": "#d62728",
+    "Nebraska Deeds Online": "#6b8e23",
     "One-off script": "#3a3a3a",
     "Multiple collectors": "#1b9aaa",
     "Portal found, not configured": "#c9ced6",
