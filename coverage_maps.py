@@ -65,6 +65,22 @@ PLATFORM_LABEL = {
     "idocmarket": "iDocMarket",
     "cott": "Cott eSearch",
     "nebraska": "Nebraska Deeds Online",
+    "va_sra": "Virginia SRA (holder search)",
+    "recordhub": "Cott RecordHub",
+    "avenu": "Avenu / USLandRecords",
+    "acclaim": "AcclaimWeb (Harris)",
+    "landmark": "LandmarkWeb (Pioneer)",
+    "landmark_capture": "LandmarkWeb manual capture",
+    "okcr": "OKCountyRecords (API)",
+    "delta": "Delta Computer Systems",
+    "tcr": "theCountyRecorder.com",
+    "logan": "Logan Systems (NC)",
+    "bis": "BIS The Lookup (NC)",
+    "alaska": "Alaska DNR Recorder",
+    "doxpop": "Doxpop (IN)",
+    "helion": "Helion Digital Research Room",
+    "cogov": "CoGov (OK)",
+    "blocked": "No automation",
     "custom": "One-off script",
 }
 
@@ -74,16 +90,28 @@ PLATFORM_LABEL = {
 # --------------------------------------------------------------------------
 
 def _read(name: str) -> list[dict]:
-    with (HERE / name).open(newline="", encoding="utf-8-sig") as fh:
+    return _read_path(HERE / name)
+
+
+def _read_path(path: Path) -> list[dict]:
+    with path.open(newline="", encoding="utf-8-sig") as fh:
         return [{(k or "").strip(): (v or "").strip() for k, v in r.items()}
                 for r in csv.DictReader(fh)]
+
+
+TCR_COUNTIES = {
+    "AZ": ["Cochise", "Graham", "Greenlee", "La Paz", "Navajo", "Santa Cruz"],
+    "CO": ["Baca", "Cheyenne", "Dolores", "Huerfano", "Kiowa", "Lincoln", "Ouray",
+           "San Juan", "Sedgwick", "Teller", "Washington"],
+}
 
 
 def listed_entries() -> list[tuple[str, str, str, bool, str]]:
     """(platform, ST, county-ish name, configured, note) for every list row."""
     out = []
     for platform in ("tyler", "eagleweb", "countyfusion", "landex",
-                     "idocmarket", "cott", "nebraska"):
+                     "idocmarket", "cott", "nebraska", "acclaim", "landmark", "delta", "logan", "bis", "alaska",
+                     "helion", "cogov"):
         for r in _read(f"{platform}_list.csv"):
             note = r.get("Notes", "")
             configured = bool(r.get("Document Type"))
@@ -104,8 +132,20 @@ def listed_entries() -> list[tuple[str, str, str, bool, str]]:
         if m:
             out.append(("ava", m.group(1), m.group(2),
                         bool(r.get("Document Type")), r.get("Notes", "")))
+    # okcr_collect has no list CSV: it serves every OK county whose portal in
+    # the vendor directory is okcountyrecords.com. Ready to run (needs the
+    # user's API key), so configured.
+    for r in _read_path(HERE / "reference" / "vendor_directories" / "other_vendor_portals.csv"):
+        if r.get("state") == "OK" and "okcountyrecords.com" in r.get("url", ""):
+            name = re.sub(r"\s+County$", "", r.get("county", "")).strip()
+            out.append(("okcr", "OK", name, True, "okcr_collect.py (API key needed)"))
+    # tcr_collect has no list CSV: the site itself lists its 17 counties.
+    for st, names in TCR_COUNTIES.items():
+        for name in names:
+            out.append(("tcr", st, name, True, "tcr_collect.py"))
     out.append(("custom", "MA", "Barnstable", True, "alis_collect.py"))
     out.append(("custom", "PA", "Chester", True, "pa_chester_scraper.py"))
+    out.append(("custom", "TX", "Harris", True, "harris_collect.py"))
     return out
 
 
@@ -163,7 +203,69 @@ def landex_shares() -> dict[str, tuple[float, str]]:
 
 
 # Collectors that halve a window on overflow, so a big index is not a cap.
-UNCAPPED = {"idocmarket", "cott", "nebraska"}
+UNCAPPED = {"idocmarket", "cott", "nebraska", "recordhub", "acclaim", "landmark",
+            "landmark_capture", "va_sra", "okcr", "delta", "tcr", "logan", "bis",
+            "alaska", "doxpop", "helion", "cogov"}
+# One-off scripts that page through every result (no row cap either).
+UNCAPPED_TOOLS = {"harris_collect"}
+
+
+# Counties flagged no_automation in utilities/us_counties_master.csv (their
+# portal's robots.txt or terms rule out automated collection) are drawn black
+# on both maps -- unless a collector that can run also covers the county.
+MASTER = paths.PROJECT_ROOT / "utilities" / "us_counties_master.csv"
+
+
+def no_automation_counties() -> dict[str, str]:
+    """fips -> reason, for master-list rows whose review_flag has no_automation."""
+    out = {}
+    for r in _read_path(MASTER):
+        if "no_automation" in r.get("review_flag", "").split("|"):
+            note = r.get("notes", "")
+            m = re.search(r"no automation: (.*)", note)
+            out[r["fips"].zfill(5)] = "no automation: " + (m.group(1) if m else "see master list")
+    return out
+
+# runs.jsonl "tool" -> platform, so a county shows up from its rawdata even
+# when its collector has no list CSV (va_sra_collect, recordhub_collect, ...).
+TOOL_PLATFORM = {
+    "tyler_collect": "tyler", "eagleweb_collect": "eagleweb",
+    "countyfusion_collect": "countyfusion", "landex_collect": "landex",
+    "ava_collect": "ava", "browser_collect": "publicsearch",
+    "idocmarket_collect": "idocmarket", "cott_collect": "cott",
+    "nebraska_collect": "nebraska", "va_sra_collect": "va_sra",
+    "recordhub_collect": "recordhub", "eclerksla_import": "", "avenu_capture": "avenu",
+    "acclaim_collect": "acclaim", "landmark_collect": "landmark",
+    "landmark_capture": "landmark_capture", "okcr_collect": "okcr",
+    "delta_collect": "delta", "tcr_collect": "tcr", "logan_collect": "logan", "bis_collect": "bis",
+    "alis_collect": "custom", "harris_collect": "custom",
+    "alaska_collect": "alaska", "doxpop_collect": "doxpop",
+    "helion_collect": "helion", "cogov_collect": "cogov",
+}
+
+
+def run_log(directory: Path) -> list[dict]:
+    out = []
+    f = directory / "runs.jsonl"
+    if f.exists():
+        for line in f.read_text(errors="replace").splitlines():
+            try:
+                out.append(json.loads(line))
+            except ValueError:
+                pass
+    return out
+
+
+def holder_share(runs: list[dict]) -> tuple[float, str] | None:
+    """VA SRA searches by easement holder, not by walking the index: a
+    completed pass over every holder name counts as done."""
+    va = [r for r in runs if r.get("tool") == "va_sra_collect"]
+    if not va:
+        return None
+    if any(r.get("outcome") == "completed" for r in va):
+        last = va[-1]
+        return 1.0, f"holder search completed ({last.get('holders', '?')} holders)"
+    return 0.0, "holder search not finished"
 
 
 def span_share(index: pd.DataFrame) -> tuple[float, str, bool]:
@@ -212,6 +314,12 @@ def build() -> pd.DataFrame:
         e["platforms"].add(platform)
         e["configured"] |= configured
 
+    no_auto = no_automation_counties()
+    by_fips = {c.fips: c for c in counties}
+    for fips in no_auto:
+        if fips in by_fips:
+            entry(by_fips[fips])["platforms"].add("blocked")
+
     landex = landex_shares()
     for directory in sorted(paths.RAWDATA.iterdir()):
         if not directory.is_dir() or "_" not in directory.name:
@@ -219,16 +327,44 @@ def build() -> pd.DataFrame:
         c, _ = resolve_dir(directory.name, exact, loose)
         if c is None:
             continue
-        entry(c)["dirs"].append(directory)
+        e = entry(c)
+        e["dirs"].append(directory)
+        for r in run_log(directory):
+            plat = TOOL_PLATFORM.get(r.get("tool", ""))
+            if plat and plat != "custom":
+                e["platforms"].add(plat)
 
     rows = []
     for e in rec.values():
+        # A captcha county done by hand (Clay, FL) is shown on its own, not as
+        # "multiple" with the LandmarkWeb list row that could not run it.
+        if "landmark_capture" in e["platforms"]:
+            e["platforms"].discard("landmark")
+        if "blocked" in e["platforms"] and len(e["platforms"]) > 1:
+            # Another collector only counts when it is set up to run here
+            # (a Document Type) or has already collected; a bare list row
+            # for a portal that bans automation does not lift the flag.
+            if e["configured"] or e["dirs"]:
+                e["platforms"].discard("blocked")
+            else:
+                e["platforms"] = {"blocked"}
+        if e["platforms"] == {"blocked"}:
+            rows.append(dict(
+                fips=e["fips"], county=e["county"], state=e["state"],
+                platform="blocked", platforms="blocked", configured=True,
+                rawdata_dirs="; ".join(d.name for d in e["dirs"]), index_rows=0,
+                completeness=0.0, method="blocked", capped=False,
+                note=no_auto.get(e["fips"], "no automation")))
+            continue
         index_rows, best, method, capped, note = 0, None, "", False, ""
         for d in e["dirs"]:
             index = _rows(d / "index.csv")
             index_rows += len(index)
             got = ava_share(d, index)
-            if got:
+            held = holder_share(run_log(d))
+            if held:
+                share, why, m, cap = held[0], held[1], "holders", False
+            elif got:
                 share, why, m, cap = got[0], got[1], "ava", False
             elif (d.name.startswith("PA_")      # LANDEX is Pennsylvania only
                   and squash_name(d.name.split("_", 1)[1]) in landex):
@@ -237,7 +373,8 @@ def build() -> pd.DataFrame:
             else:
                 share, why, cap = span_share(index)
                 m = "span"
-                if e.get("platforms") and set(e["platforms"]) & UNCAPPED:
+                if (e.get("platforms") and set(e["platforms"]) & UNCAPPED
+                        or any(r.get("tool") in UNCAPPED_TOOLS for r in run_log(d))):
                     cap = False   # these walkers split windows; no row cap
                     why = re.sub(r"^index stops at [\d,]+ rows \(cap\); ", "", why)
             if best is None or share > best:
@@ -273,9 +410,25 @@ CATEGORY_COLORS = {
     "iDocMarket": "#8c564b",
     "Cott eSearch": "#d62728",
     "Nebraska Deeds Online": "#6b8e23",
-    "One-off script": "#3a3a3a",
+    "Virginia SRA (holder search)": "#17becf",
+    "Cott RecordHub": "#ff9896",
+    "Avenu / USLandRecords": "#9467bd",
+    "AcclaimWeb (Harris)": "#006d2c",
+    "LandmarkWeb (Pioneer)": "#3182bd",
+    "LandmarkWeb manual capture": "#9cff00",
+    "OKCountyRecords (API)": "#d6616b",
+    "Delta Computer Systems": "#636363",
+    "theCountyRecorder.com": "#e6550d",
+    "Logan Systems (NC)": "#31a354",
+    "BIS The Lookup (NC)": "#756bb1",
+    "Alaska DNR Recorder": "#4a6fa5",
+    "Doxpop (IN)": "#b5651d",
+    "Helion Digital Research Room": "#e377c2",
+    "CoGov (OK)": "#a0522d",
+    "One-off script": "#bcbd22",
     "Multiple collectors": "#1b9aaa",
     "Portal found, not configured": "#c9ced6",
+    "No automation": "#000000",
 }
 
 BINS = [(0, "0% (has code, nothing fully walked)", "#c4b8a8"),
@@ -285,6 +438,7 @@ BINS = [(0, "0% (has code, nothing fully walked)", "#c4b8a8"),
         (0.75, "75-99%", "#105a9c"),
         (0.9999, "100%", "#08306b")]
 CAPPED = ("Indexed, share unknown (row cap / no dates)", "#e07b39")
+BLOCKED = ("No automation", "#000000")
 
 
 def categorize_code(r) -> str:
@@ -296,6 +450,8 @@ def categorize_code(r) -> str:
 
 
 def categorize_share(r) -> str:
+    if r.platform == "blocked":
+        return BLOCKED[0]
     if r.capped:
         return CAPPED[0]
     label = BINS[0][1]
@@ -354,16 +510,17 @@ def make_maps(df: pd.DataFrame, out: Path) -> None:
                         showsubunits=True, subunitcolor="#9aa3ad", subunitwidth=0.6)
         fig.update_layout(
             title=dict(text=title, x=0.01, font=dict(size=18)),
-            legend=dict(orientation="v", x=0.0, y=0.02, yanchor="bottom",
+            # Legend to the right of the map, so it never covers Alaska/Hawaii.
+            legend=dict(orientation="v", x=1.01, xanchor="left", y=0.5, yanchor="middle",
                         bgcolor="rgba(255,255,255,0.85)", font=dict(size=12)),
             margin=dict(l=0, r=0, t=50, b=0), height=640,
             font=dict(family="-apple-system, Helvetica, Arial, sans-serif"))
         return fig
 
     code_palette = [(k, v) for k, v in CATEGORY_COLORS.items()]
-    share_palette = [(n, c) for _, n, c in reversed(BINS)] + [CAPPED]
+    share_palette = [(n, c) for _, n, c in reversed(BINS)] + [CAPPED, BLOCKED]
     fa = figure("code_cat", code_palette,
-                f"A. Counties with collector code ({len(df):,})")
+                f"A. Counties with collector code ({int((df.platform != 'blocked').sum()):,})")
     fb = figure("share_cat", share_palette,
                 "B. Share of each county's easement index walked")
 
@@ -395,7 +552,7 @@ font-size:12px;white-space:pre-wrap}} .s{{color:#57606a}}</style></head><body>
         return
     for fig, name in ((fa, "county_coverage_map_a_code.png"),
                       (fb, "county_coverage_map_b_completeness.png")):
-        fig.update_layout(width=1400, height=820, legend=dict(font=dict(size=15)),
+        fig.update_layout(width=1900, height=820, legend=dict(font=dict(size=15)),
                           title=dict(font=dict(size=22)))
         fig.write_image(out.parent / name, scale=2)
         print(f"  wrote {out.parent / name}")
